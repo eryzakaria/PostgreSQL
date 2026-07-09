@@ -1,0 +1,144 @@
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /tmp/promtail/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  # ---------------------------------------------------------------------
+  # PostgreSQL 12 instance
+  # ---------------------------------------------------------------------
+  - job_name: postgres_pg12
+    static_configs:
+      - targets: [localhost]
+        labels:
+          job: postgres_audit
+          instance: pg12
+          __path__: /var/log/postgresql/pg12/*.log
+
+    pipeline_stages:
+      # 1. Split the fixed log_line_prefix from the message body.
+      #    Prefix format (see postgresql.conf):
+      #    '%m [%p]: user=%u,db=%d,app=%a,client=%h '
+      - regex:
+          expression: '^(?P<pg_timestamp>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} \S+) \[(?P<pid>\d+)\]: user=(?P<db_user>[^,]*),db=(?P<db_name>[^,]*),app=(?P<app_name>[^,]*),client=(?P<client_addr>[^ ]*) (?P<level>[A-Z]+):\s+(?P<message>.*)$'
+
+      # 2. Use Postgres' own timestamp as the log timestamp.
+      - timestamp:
+          source: pg_timestamp
+          format: "2006-01-02 15:04:05.000 MST"
+
+      # 3. Always expose log level as a label (small, fixed cardinality).
+      - labels:
+          level:
+
+      # 4. pgAudit lines: "AUDIT: SESSION,<stmt_id>,<substmt_id>,<class>,<command>,<object_type>,<object_name>,<statement>,<parameter>"
+      - match:
+          selector: '{job="postgres_audit"} |= "AUDIT:"'
+          stages:
+            - regex:
+                expression: 'AUDIT: (?P<audit_type>\w+),(?P<statement_id>\d+),(?P<substatement_id>\d+),(?P<audit_class>[A-Z_]+),(?P<audit_command>[A-Z_ ]+?),(?P<object_type>[A-Z_]*),(?P<audit_detail>.*)$'
+                source: message
+            - template:
+                source: event_type
+                template: 'audit'
+            - labels:
+                event_type:
+                audit_class:
+                audit_command:
+                db_user:
+                db_name:
+
+      # 5. Failed authentication attempts (always logged as FATAL regardless of log_connections).
+      - match:
+          selector: '{job="postgres_audit"} |~ "password authentication failed|no pg_hba.conf entry|authentication failed for user"'
+          stages:
+            - template:
+                source: event_type
+                template: 'auth_failure'
+            - labels:
+                event_type:
+                db_user:
+                client_addr:
+
+      # 6. Successful connections / disconnections, useful for session context.
+      - match:
+          selector: '{job="postgres_audit"} |~ "connection authorized|connection received|disconnection:"'
+          stages:
+            - template:
+                source: event_type
+                template: 'connection'
+            - labels:
+                event_type:
+                db_user:
+                db_name:
+
+      - output:
+          source: message
+
+  # ---------------------------------------------------------------------
+  # PostgreSQL 18 instance (identical pipeline, different instance label)
+  # ---------------------------------------------------------------------
+  - job_name: postgres_pg18
+    static_configs:
+      - targets: [localhost]
+        labels:
+          job: postgres_audit
+          instance: pg18
+          __path__: /var/log/postgresql/pg18/*.log
+
+    pipeline_stages:
+      - regex:
+          expression: '^(?P<pg_timestamp>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} \S+) \[(?P<pid>\d+)\]: user=(?P<db_user>[^,]*),db=(?P<db_name>[^,]*),app=(?P<app_name>[^,]*),client=(?P<client_addr>[^ ]*) (?P<level>[A-Z]+):\s+(?P<message>.*)$'
+
+      - timestamp:
+          source: pg_timestamp
+          format: "2006-01-02 15:04:05.000 MST"
+
+      - labels:
+          level:
+
+      - match:
+          selector: '{job="postgres_audit"} |= "AUDIT:"'
+          stages:
+            - regex:
+                expression: 'AUDIT: (?P<audit_type>\w+),(?P<statement_id>\d+),(?P<substatement_id>\d+),(?P<audit_class>[A-Z_]+),(?P<audit_command>[A-Z_ ]+?),(?P<object_type>[A-Z_]*),(?P<audit_detail>.*)$'
+                source: message
+            - template:
+                source: event_type
+                template: 'audit'
+            - labels:
+                event_type:
+                audit_class:
+                audit_command:
+                db_user:
+                db_name:
+
+      - match:
+          selector: '{job="postgres_audit"} |~ "password authentication failed|no pg_hba.conf entry|authentication failed for user"'
+          stages:
+            - template:
+                source: event_type
+                template: 'auth_failure'
+            - labels:
+                event_type:
+                db_user:
+                client_addr:
+
+      - match:
+          selector: '{job="postgres_audit"} |~ "connection authorized|connection received|disconnection:"'
+          stages:
+            - template:
+                source: event_type
+                template: 'connection'
+            - labels:
+                event_type:
+                db_user:
+                db_name:
+
+      - output:
+          source: message

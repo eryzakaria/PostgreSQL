@@ -1,0 +1,125 @@
+{
+  "title": "PostgreSQL Audit (pgAudit) Overview",
+  "uid": "pgaudit-overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "timezone": "browser",
+  "editable": true,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "instance",
+        "type": "query",
+        "datasource": { "type": "loki", "uid": "loki_ds" },
+        "query": "label_values({job=\"postgres_audit\"}, instance)",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "current": { "text": "All", "value": "$__all" }
+      }
+    ]
+  },
+  "panels": [
+    { "id": 100, "type": "row", "title": "Overview", "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 } },
+
+    {
+      "id": 1, "type": "stat", "title": "Audit Events (range)",
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 1 },
+      "datasource": { "type": "loki", "uid": "loki_ds" },
+      "targets": [{ "expr": "sum(count_over_time({job=\"postgres_audit\", instance=~\"$instance\", event_type=\"audit\"}[$__range]))", "refId": "A" }],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "area" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "steps": [{ "color": "blue", "value": null }] } }, "overrides": [] }
+    },
+    {
+      "id": 2, "type": "stat", "title": "DELETE Statements (range)",
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 1 },
+      "datasource": { "type": "loki", "uid": "loki_ds" },
+      "targets": [{ "expr": "sum(count_over_time({job=\"postgres_audit\", instance=~\"$instance\", event_type=\"audit\", audit_command=\"DELETE\"}[$__range]))", "refId": "A" }],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "area" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "steps": [{ "color": "orange", "value": null }, { "color": "red", "value": 50 }] } }, "overrides": [] }
+    },
+    {
+      "id": 3, "type": "stat", "title": "DDL Changes (range)",
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 1 },
+      "datasource": { "type": "loki", "uid": "loki_ds" },
+      "targets": [{ "expr": "sum(count_over_time({job=\"postgres_audit\", instance=~\"$instance\", event_type=\"audit\", audit_class=\"DDL\"}[$__range]))", "refId": "A" }],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "area" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "steps": [{ "color": "purple", "value": null }] } }, "overrides": [] }
+    },
+    {
+      "id": 4, "type": "stat", "title": "Failed Logins (range)",
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 1 },
+      "datasource": { "type": "loki", "uid": "loki_ds" },
+      "targets": [{ "expr": "sum(count_over_time({job=\"postgres_audit\", instance=~\"$instance\", event_type=\"auth_failure\"}[$__range]))", "refId": "A" }],
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "area" },
+      "fieldConfig": { "defaults": { "color": { "mode": "thresholds" }, "thresholds": { "steps": [{ "color": "orange", "value": null }, { "color": "red", "value": 10 }] } }, "overrides": [] }
+    },
+
+    { "id": 101, "type": "row", "title": "Activity Over Time", "gridPos": { "h": 1, "w": 24, "x": 0, "y": 5 } },
+
+    {
+      "id": 10, "type": "timeseries", "title": "Audit Events by Class (DDL / WRITE / ROLE)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
+      "datasource": { "type": "loki", "uid": "loki_ds" },
+      "targets": [{ "expr": "sum by (audit_class) (count_over_time({job=\"postgres_audit\", instance=~\"$instance\", event_type=\"audit\"}[5m]))", "refId": "A", "legendFormat": "{{audit_class}}" }],
+      "fieldConfig": { "defaults": { "custom": { "drawStyle": "bars", "stacking": { "mode": "normal" } } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } }
+    },
+    {
+      "id": 11, "type": "timeseries", "title": "DML Commands (INSERT / UPDATE / DELETE / TRUNCATE)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
+      "datasource": { "type": "loki", "uid": "loki_ds" },
+      "targets": [{ "expr": "sum by (audit_command) (count_over_time({job=\"postgres_audit\", instance=~\"$instance\", event_type=\"audit\", audit_class=\"WRITE\"}[5m]))", "refId": "A", "legendFormat": "{{audit_command}}" }],
+      "fieldConfig": { "defaults": { "custom": { "drawStyle": "bars", "stacking": { "mode": "normal" } } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } }
+    },
+    {
+      "id": 12, "type": "timeseries", "title": "Failed Login Attempts by Source IP",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 14 },
+      "datasource": { "type": "loki", "uid": "loki_ds" },
+      "targets": [{ "expr": "sum by (client_addr) (count_over_time({job=\"postgres_audit\", instance=~\"$instance\", event_type=\"auth_failure\"}[5m]))", "refId": "A", "legendFormat": "{{client_addr}}" }],
+      "fieldConfig": { "defaults": { "custom": { "drawStyle": "bars", "fillOpacity": 40 } }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" } }
+    },
+    {
+      "id": 13, "type": "table", "title": "Top DB Users by DELETE Count (range)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 14 },
+      "datasource": { "type": "loki", "uid": "loki_ds" },
+      "targets": [{ "expr": "topk(10, sum by (db_user, db_name, instance) (count_over_time({job=\"postgres_audit\", instance=~\"$instance\", event_type=\"audit\", audit_command=\"DELETE\"}[$__range])))", "refId": "A", "instant": true }],
+      "options": { "showHeader": true }
+    },
+
+    { "id": 102, "type": "row", "title": "Raw Audit Log Streams", "gridPos": { "h": 1, "w": 24, "x": 0, "y": 22 } },
+
+    {
+      "id": 20, "type": "logs", "title": "Recent DDL Changes",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 23 },
+      "datasource": { "type": "loki", "uid": "loki_ds" },
+      "targets": [{ "expr": "{job=\"postgres_audit\", instance=~\"$instance\", event_type=\"audit\", audit_class=\"DDL\"}", "refId": "A" }],
+      "options": { "showTime": true, "sortOrder": "Descending", "enableLogDetails": true }
+    },
+    {
+      "id": 21, "type": "logs", "title": "Recent Privilege Modifications (GRANT / REVOKE / ROLE)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 23 },
+      "datasource": { "type": "loki", "uid": "loki_ds" },
+      "targets": [{ "expr": "{job=\"postgres_audit\", instance=~\"$instance\", event_type=\"audit\", audit_class=\"ROLE\"}", "refId": "A" }],
+      "options": { "showTime": true, "sortOrder": "Descending", "enableLogDetails": true }
+    },
+    {
+      "id": 22, "type": "logs", "title": "Recent Failed Logins",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 31 },
+      "datasource": { "type": "loki", "uid": "loki_ds" },
+      "targets": [{ "expr": "{job=\"postgres_audit\", instance=~\"$instance\", event_type=\"auth_failure\"}", "refId": "A" }],
+      "options": { "showTime": true, "sortOrder": "Descending", "enableLogDetails": true }
+    },
+    {
+      "id": 23, "type": "logs", "title": "Recent DELETE Statements",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 31 },
+      "datasource": { "type": "loki", "uid": "loki_ds" },
+      "targets": [{ "expr": "{job=\"postgres_audit\", instance=~\"$instance\", event_type=\"audit\", audit_command=\"DELETE\"}", "refId": "A" }],
+      "options": { "showTime": true, "sortOrder": "Descending", "enableLogDetails": true }
+    }
+  ]
+}

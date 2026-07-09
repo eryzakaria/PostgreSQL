@@ -1,0 +1,15 @@
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: pgaudit-notifications
+    receivers:
+      # Placeholder webhook receiver. Replace the url with your real
+      # Slack/PagerDuty/Teams/email-via-webhook endpoint, or delete this
+      # receiver and add an "email" type receiver instead (requires SMTP
+      # to be configured via GF_SMTP_* env vars on the grafana service).
+      - uid: pgaudit-webhook
+        type: webhook
+        settings:
+          url: https://example.com/replace-with-your-webhook
+          httpMethod: POST

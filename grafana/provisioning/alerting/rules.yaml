@@ -1,0 +1,168 @@
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: pgaudit-alerts
+    folder: "PostgreSQL Audit"
+    interval: 1m
+    rules:
+
+      # -----------------------------------------------------------------
+      # 1. Excessive DELETEs -- more than 20 DELETE statements from a
+      #    single user in a 5 minute window.
+      # -----------------------------------------------------------------
+      - uid: pgaudit-excessive-deletes
+        title: "Excessive DELETE statements"
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Alerting
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: loki_ds
+            model:
+              refId: A
+              queryType: range
+              expr: 'sum by (instance, db_user, db_name) (count_over_time({job="postgres_audit", event_type="audit", audit_command="DELETE"}[5m]))'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [20] }
+        labels:
+          severity: warning
+          category: excessive_delete
+        annotations:
+          summary: "Excessive DELETE activity on {{ $labels.instance }}"
+          description: "User {{ $labels.db_user }} issued more than 20 DELETE statements against {{ $labels.db_name }} on {{ $labels.instance }} in the last 5 minutes."
+
+      # -----------------------------------------------------------------
+      # 2. DDL changes -- any burst of schema changes (CREATE/ALTER/DROP)
+      #    is treated as noteworthy; threshold kept low on purpose.
+      # -----------------------------------------------------------------
+      - uid: pgaudit-ddl-changes
+        title: "DDL (schema) changes detected"
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Alerting
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: loki_ds
+            model:
+              refId: A
+              queryType: range
+              expr: 'sum by (instance, db_user, db_name) (count_over_time({job="postgres_audit", event_type="audit", audit_class="DDL"}[5m]))'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [5] }
+        labels:
+          severity: warning
+          category: ddl_change
+        annotations:
+          summary: "DDL changes on {{ $labels.instance }}"
+          description: "More than 5 DDL statements (CREATE/ALTER/DROP) executed by {{ $labels.db_user }} on {{ $labels.db_name }} ({{ $labels.instance }}) in the last 5 minutes."
+
+      # -----------------------------------------------------------------
+      # 3. Failed logins -- possible brute force / credential stuffing,
+      #    grouped by source IP.
+      # -----------------------------------------------------------------
+      - uid: pgaudit-failed-logins
+        title: "Repeated failed login attempts"
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Alerting
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: loki_ds
+            model:
+              refId: A
+              queryType: range
+              expr: 'sum by (instance, client_addr, db_user) (count_over_time({job="postgres_audit", event_type="auth_failure"}[5m]))'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [5] }
+        labels:
+          severity: critical
+          category: auth_failure
+        annotations:
+          summary: "Possible brute-force login attempts on {{ $labels.instance }}"
+          description: "More than 5 failed login attempts from {{ $labels.client_addr }} (user: {{ $labels.db_user }}) against {{ $labels.instance }} in the last 5 minutes."
+
+      # -----------------------------------------------------------------
+      # 4. Privilege modifications -- GRANT/REVOKE/ROLE changes are
+      #    high-signal; alert on any occurrence.
+      # -----------------------------------------------------------------
+      - uid: pgaudit-privilege-changes
+        title: "Privilege / role modification detected"
+        condition: C
+        for: 0m
+        noDataState: OK
+        execErrState: Alerting
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: loki_ds
+            model:
+              refId: A
+              queryType: range
+              expr: 'sum by (instance, db_user, db_name) (count_over_time({job="postgres_audit", event_type="audit", audit_class="ROLE"}[5m]))'
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        labels:
+          severity: critical
+          category: privilege_change
+        annotations:
+          summary: "Privilege change on {{ $labels.instance }}"
+          description: "{{ $labels.db_user }} performed a GRANT/REVOKE/role-management statement on {{ $labels.db_name }} ({{ $labels.instance }})."
